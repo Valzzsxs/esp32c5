@@ -1,0 +1,59 @@
+name: Build ESP32-C5 Bin
+
+on:
+  push:
+    paths:
+      - "deauther_esp32c5/**"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install arduino-cli
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=/usr/local/bin sh
+          arduino-cli version
+
+      - name: Install ESP32 core
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli core list
+
+      - name: Show matching boards
+        run: arduino-cli board listall | grep -iE "c5|esp32c5" || true
+
+      - name: Compile
+        run: |
+          arduino-cli compile \
+            --fqbn esp32:esp32:esp32c5 \
+            --output-dir build \
+            deauther_esp32c5
+
+      - name: Merge flash image (fallback)
+        run: |
+          ls -la build
+          if [ ! -f build/*.merged.bin ]; then
+            pip install esptool
+            BOOT=$(ls build/*bootloader*.bin | head -n1)
+            PART=$(ls build/*partitions*.bin | head -n1)
+            APP=$(ls build/*ino.bin | head -n1)
+            echo "boot=$BOOT part=$PART app=$APP"
+            esptool.py --chip esp32c5 merge_bin -o build/firmware-merged.bin \
+              --flash_mode dio --flash_freq 80m --flash_size 4MB \
+              0x0 "$BOOT" 0x8000 "$PART" 0x10000 "$APP"
+          fi
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32c5-deauther-bin
+          path: |
+            build/*.bin
+            build/*.merged.bin
